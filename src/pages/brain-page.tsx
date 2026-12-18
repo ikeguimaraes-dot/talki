@@ -25,6 +25,76 @@ const houses:Record<number,string> = {1:'Meet & Eat',3:'MDNA Cucina',5:'Match Po
 const money = (cents:number) => (cents/100).toLocaleString('pt-BR',{style:'currency',currency:'BRL'})
 const clock = (date:string|number) => new Date(date).toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo'})
 
+const flags:Record<string,string>={
+  rever_data:'Pagamento fora da sequência esperada. Conferir as datas no extrato e no Everest.',
+  ambiguo:'Mais de um vínculo ou transação sem identificação única.',
+  sem_confirmacao:'Falta confirmação bancária.',
+  rever_baixa:'Há sinal de liquidação no Everest. Verificar possível duplicidade.',
+  rever_ajuste:'Conferir juros ou desconto.',
+  valor_divergente:'O valor bancário diverge do saldo.',
+  conferir_extrato:'Valor compatível. Validar conta e comprovante no extrato.'
+}
+type ProItem={house:number; title:string|number; part:string; flag:string; balance:number; posted:string|null; paid_day:string|null}
+type ProReport={id:string|null;state:'waiting'|'done'|'expired'|'idle';seen:string|null;created:string|null;finished:string|null;items:ProItem[]|null}
+function ProCheck(){
+  const [data,setData]=useState<ProReport|null>(null)
+  const [error,setError]=useState('')
+  const [busy,setBusy]=useState(false)
+  const pending=useRef(false)
+  const version=useRef(0)
+  async function consult(submit:boolean){
+    if(pending.current)return
+    const seq=++version.current
+    pending.current=true
+    if(submit){setBusy(true);setData(null)}
+    try{
+      const {data:{session}}=await supabase.auth.getSession()
+      if(!session)throw Error()
+      const response=await fetch(import.meta.env.VITE_SUPABASE_URL.replace(/\/$/,'')+'/rest/v1/rpc/alter_revisao_brain',{
+        method:'POST',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(15000),
+        headers:{apikey:import.meta.env.VITE_SUPABASE_ANON_KEY,Authorization:'Bearer '+session.access_token,'Content-Type':'application/json'},
+        body:JSON.stringify({solicitar:submit})
+      })
+      if(seq!==version.current)return
+      if(response.status===403){setError('Consulta restrita à conta autorizada.');setData(null);return}
+      if(!response.ok)throw Error()
+      const result:ProReport=await response.json()
+      if(!['waiting','done','expired','idle'].includes(result.state)||(result.state==='done'&&!result.items?.length))throw Error()
+      if(seq===version.current){setData(result);setError('')}
+    }catch{if(seq===version.current)setError('Falha ao consultar o Alter. Atualize o status antes de repetir.')}
+    finally{if(seq===version.current){pending.current=false;setBusy(false)}}
+  }
+  useEffect(()=>{
+    void consult(false)
+    const poll=window.setInterval(()=>{if(!document.hidden)void consult(false)},data?.state==='waiting'?6000:60000)
+    return ()=>{window.clearInterval(poll);version.current++;pending.current=false}
+  },[data?.state])
+  const items=data?.items??[]
+  const alerts=items.filter(i=>i.flag!=='sem_vinculo')
+  const date=(s:string|null)=>s?s.slice(0,10).split('-').reverse().join('/'):'sem data'
+  return <section className="rounded-xl border border-teal-500/40 p-4 mb-3 text-sm space-y-3">
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <div><strong>Alter · Conferência no Pro</strong><p>4 casas · Vencimentos de hoje · Somente leitura</p></div>
+      <button type="button" disabled={busy||data?.state==='waiting'||!!error||!data} onClick={()=>void consult(true)}
+        className="cursor-pointer rounded-lg bg-teal-300 text-slate-950 px-4 py-2 font-semibold disabled:opacity-60">
+        {busy?'Solicitando…':data?.state==='waiting'?'Aguardando o Pro…':'Solicitar conferência ao Pro'}</button>
+    </div>
+    <div role="status">
+      {error&&<p>{error} <button type="button" className="underline" onClick={()=>void consult(false)}>Atualizar status</button></p>}
+      {!error&&data?.state==='waiting'&&<p>Solicitação registrada às {clock(data.created!)}. Esta tela atualiza automaticamente.</p>}
+      {!error&&data?.state==='expired'&&<p>Expirou após 5 minutos sem retorno. Solicite nova conferência.</p>}
+      {!error&&data?.state==='done'&&<p>Conferência de {clock(data.finished!)} · {items.length} títulos · {items.length-alerts.length} sem vínculo · {alerts.length} para revisão</p>}
+    </div>
+    {!error&&data?.state==='done'&&alerts.map((a,n)=><div key={n} className="rounded-lg border border-amber-500/40 p-3 space-y-1">
+      <strong>{houses[a.house]} · Título {a.title} · {a.part} · {money(Math.round(a.balance*100))}</strong>
+      <p>{flags[a.flag]??'Conferência manual necessária.'}</p>
+      <p>TecnoSpeed · {date(a.paid_day)} — Lançamento no Everest · {date(a.posted)}</p>
+    </div>)}
+    <p className="text-xs">Último contato do assistente · {data?.seen?clock(data.seen):'sem confirmação'} · Brasília</p>
+    <p>O Pro confere a cópia da Orkestri. Sem vínculo, a situação continua desconhecida. Nenhum pagamento ou baixa é executado.</p>
+  </section>
+}
+
 function Vencimentos(){
   const [busy,setBusy]=useState(false)
   const [report,setReport]=useState<Report|null>(null)
@@ -150,6 +220,6 @@ export default function BrainPage() {
     }
   }, [user.id, navigate])
 
-  return <><Vencimentos key={user.id} /><iframe key={user.id} ref={frame} sandbox="allow-scripts" title="Brain Center Control"
+  return <><ProCheck key={"pro-"+user.id} /><Vencimentos key={user.id} /><iframe key={user.id} ref={frame} sandbox="allow-scripts" title="Brain Center Control"
     style={{ width: '100%', height: '82dvh', border: 0 }} srcDoc={template} /></>
 }
