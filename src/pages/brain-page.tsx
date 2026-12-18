@@ -16,8 +16,11 @@ type Task = {
   plans: { nome: string } | null
 }
 
-type UnitSummary = { id:number; count:number; cents:number; noMethod:number; noDate:number; last:number|null }
-type Report = {date:string; at:string; units:UnitSummary[]}
+type Signal='possible'|'review'|'none'|'unknown'
+const signalLabel:Record<Signal,string>={possible:'Possível quitação · conferir antes de reenviar',review:'Vínculo a conferir',none:'Sem vínculo localizado',unknown:'Banco não consultado'}
+type Item={title:string;part:string;cents:number;signal:Signal;missingMethod:boolean;missingDate:boolean}
+type UnitSummary = { items:Item[]; id:number; count:number; cents:number; noMethod:number; noDate:number; last:number|null }
+type Report = {bank:"checked"|"unavailable";date:string; at:string; units:UnitSummary[]}
 const houses:Record<number,string> = {1:'Meet & Eat',3:'MDNA Cucina',5:'Match Point',10:'Frêneze'}
 const money = (cents:number) => (cents/100).toLocaleString('pt-BR',{style:'currency',currency:'BRL'})
 const clock = (date:string|number) => new Date(date).toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo'})
@@ -45,6 +48,7 @@ function Vencimentos(){
     finally{setBusy(false)}
   }
   const total=(field:'count'|'cents'|'noDate'|'noMethod')=>report?.units.reduce((n,u)=>n+u[field],0)??0
+  const alerts=report?.units.flatMap(u=>(u.items??[]).filter(i=>i.signal==='possible'||i.signal==='review').map(i=>({...i,house:houses[u.id]})))??[]
   return <section className="rounded-xl border p-4 mb-3 space-y-3 text-sm">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <div><strong>Vencimentos de hoje · 4 casas</strong><p>Everest via Orkestri · somente leitura</p></div>
@@ -53,13 +57,26 @@ function Vencimentos(){
     <div role="status">{message}</div>
     {report && <div className="space-y-3">
       <p>Consulta em {clock(report.at)} · Brasília · {total('count')} títulos ativos · {money(total('cents'))}</p>
+      <div className="rounded-lg border border-amber-500/40 bg-amber-500/5 p-3 space-y-1">
+        <strong>{report.bank==='checked'?'TecnoSpeed · '+alerts.length+' com vínculo · '+(total('count')-alerts.length)+' sem vínculo':'Consulta de vínculos bancários indisponível'}</strong>
+        {alerts.map((a,n)=><p key={n}>{a.house} · Título {a.title} · {a.part} · {money(a.cents)} — {signalLabel[a.signal]}</p>)}
+        <p>Confira o extrato antes de programar. A ausência de vínculo não comprova dívida. Nenhuma remessa ou baixa foi executada.</p>
+      </div>
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-2">{report.units.map(u=>
         <div key={u.id} className="border rounded-lg p-3"><strong>{houses[u.id]}</strong>
           <p>{u.count ? u.count+' títulos · '+money(u.cents) : 'Sem títulos retornados'}</p>
-          {u.count>0 && <p>{u.noMethod} sem forma de pagamento · {u.noDate} sem data de autorização</p>}
+          {u.count>0 && <p>Na cópia do Everest, {u.noMethod} sem forma de pagamento e {u.noDate} sem data de autorização.</p>}
+          {!!u.items?.length && <details className="my-2">
+            <summary className="cursor-pointer font-semibold underline underline-offset-4">Conferir títulos ({u.count})</summary>
+            <ul className="divide-y">{u.items.map((item,n)=><li className="py-2" key={n}>
+              <strong>Título {item.title} · {item.part} · {money(item.cents)}</strong>
+              <p>{signalLabel[item.signal]}</p>
+              <small>{[item.missingMethod?'Forma ausente':'',item.missingDate?'Data de autorização ausente':''].filter(Boolean).join(' · ')}</small>
+            </li>)}</ul>
+          </details>}
           <small>{u.last?'Registro mais recente em '+clock(u.last):'Atualização não confirmada'}</small>
         </div>)}</div>
-      <p className="text-amber-500">Conferência bancária pendente. O saldo da cópia do Everest pode incluir títulos já pagos. Nenhuma remessa ou baixa foi executada.</p>
+
     </div>}
   </section>
 }
