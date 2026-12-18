@@ -35,6 +35,8 @@ const toasterStyle = {
   fontSize: '0.85rem',
 };
 
+const BrainPage = lazy(() => import('@/pages/brain-page'));
+
 function App() {
   return (
     <BrowserRouter>
@@ -53,6 +55,7 @@ function App() {
 
         <Route element={<ProtectedLayout />}>
           <Route path="/" element={<HomePage />} />
+          <Route path="/center-control" element={<BrainPage />} />
           <Route path="/bau" element={<BauPage />} />
           <Route path="/bau/:entryId" element={<BauDetailPage />} />
           <Route path="/agenda" element={<AgendaPage />} />
