@@ -8,6 +8,8 @@ import template from './brain.html?raw'
 type Task = {
   id: string
   plan_id: string
+  prioridade: string
+  task_assignees: { user_id: string }[]
   titulo: string
   prazo: string | null
   status: string
@@ -38,7 +40,7 @@ export default function BrainPage() {
         const tasks = new Map<string, Task>()
         for (let from = 0; ; from += 200) {
           const { data, error, count } = await supabase.from('tasks')
-            .select('id,titulo,prazo,status,plan_id,plans(nome),task_assignees!inner(user_id)', { count: 'exact' })
+            .select('id,titulo,prazo,status,plan_id,plans(nome),prioridade,task_assignees(user_id)', { count: 'exact' })
             .eq('task_assignees.user_id', user.id).order('id').range(from, from + 199)
           if (disposed) return
           if (error || !data) throw new Error('Consulta indisponível')
@@ -53,7 +55,7 @@ export default function BrainPage() {
         }
         send([...tasks.values()].map(t => {
           links.set(t.id, '/tarefas/' + encodeURIComponent(t.plan_id) + '?tarefa=' + encodeURIComponent(t.id))
-          return { id: t.id, title: t.titulo, project: t.plans?.nome ?? '', due: t.prazo?.slice(0,10), done: t.status === 'concluida' }
+          return { id: t.id, title: t.titulo, mine: t.task_assignees.length > 0, urgent: t.prioridade === 'urgente', project: t.plans?.nome ?? '', due: t.prazo?.slice(0,10), done: t.status === 'concluida' }
         }))
       } catch {
         links.clear()
