@@ -39,3 +39,18 @@ await check(req,{...res,json(x){report=x}})
 assert.equal(status,200);assert.equal(report.units[0].cents,1099)
 assert.equal(report.units.length,4)
 console.log('OK • leitura simulada autorizada e bloqueio de resultado parcial')
+import {review} from '../../api/brain-vencimentos.mjs'
+const day='2026-12-18'
+const link={id:row.id,empresa:1,saldo:10.99,vinculos:1,indicio:true}
+const checkLink=(data,date=day)=>review([row],{date,rows:data},day).units[0].items[0].signal
+assert.equal(checkLink([link]),'possible')
+assert.equal(checkLink([{...link,indicio:false,vinculos:2}]),'review')
+assert.equal(checkLink([{...link,indicio:false,vinculos:0}]),'none')
+for(const data of [[],[link,link],[{...link,id:'different'}],[{...link,empresa:3}],[{...link,saldo:10}],[{...link,vinculos:0}]]){
+ assert.equal(checkLink(data),'unknown')
+}
+assert.equal(checkLink([link],'2026-12-17'),'unknown')
+assert.equal(report.bank,'unavailable')
+assert.equal(review([row],null,day).bank,'unavailable')
+assert.equal(JSON.stringify(review([{...row,fornecedor_nome:'PRIVATE'}],null,day)).includes('PRIVATE'),false)
+console.log('OK • sinais, vínculos múltiplos, acesso indisponível, divergência de casa, saldo, data e cobertura')
