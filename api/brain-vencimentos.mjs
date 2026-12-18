@@ -46,6 +46,43 @@ export function review(rows,bank,date) {
     return {...u,items}
   })}
 }
+const utilities={1338:['Claro','Telecom'],1391:['Vivo','Telecom'],1110:['Comgás','Gás'],1485:['Supergasbras','Gás'],1671:['Supergasbras','Gás'],1328:['Enel','Energia'],1347:['Sabesp','Água']}
+function bounds(date){
+  const [y,m]=date.split('-').map(Number)
+  const first=offset=>new Date(Date.UTC(y,m-1+offset,1)).toISOString().slice(0,10)
+  return [first(-3),first(0),first(1)]
+}
+export function utilityReport(rows,date){
+  const [start,month,end]=bounds(date)
+  const seen=new Set()
+  const houses=units.map(id=>({id,items:[],history:new Map(),excluded:0,last:null}))
+  for(const r of rows){
+    const h=houses.find(x=>x.id===r.everest_cd_empresa)
+    const [provider,category]=utilities[r.everest_cd_fornecedor]||[]
+    const due=r.dt_vencimento
+    if(!h||!provider||!r.id||seen.has(r.id)||!/^\d{4}-\d{2}-\d{2}$/.test(due)||due<start||due>=end)throw Error('invalid data')
+    seen.add(r.id)
+    const stamp=Date.parse(r.atualizado_em)
+    if(Number.isFinite(stamp))h.last=Math.max(h.last||0,stamp)
+    if(!['Ativo','Liquidado'].includes(r.ds_situacao)){
+      if(due>=month)h.excluded++
+      continue
+    }
+    if(due<month){
+      if(!h.history.has(provider))h.history.set(provider,new Set())
+      h.history.get(provider).add(due.slice(0,7))
+      continue
+    }
+    const active=r.ds_situacao==='Ativo'
+    h.items.push({provider,category,title:String(r.nr_titulo??'—'),part:String(r.ds_parcela??'—'),due,active,
+      balance:cents(r.vl_saldo),amount:cents(r.vl_titulo),late:active&&due<date})
+  }
+  return {date,at:new Date().toISOString(),houses:houses.map(({history,items,...h})=>({
+    ...h,items:items.sort((a,b)=>Number(b.active)-Number(a.active)||a.due.localeCompare(b.due)),
+    missing:['Água','Energia','Gás','Telecom'].filter(c=>!items.some(i=>i.category===c)),
+    absent:[...history].filter(([p,months])=>months.size>=2&&!items.some(i=>i.provider===p)).map(([p])=>p)
+  }))}
+}
 export default async function handler(req,res){
   res.setHeader('Cache-Control','private, no-store')
   res.setHeader('Vary','Authorization')
@@ -63,6 +100,15 @@ export default async function handler(req,res){
     const u=await user.json()
     if(!u.id||!u.email_confirmed_at||createHash('sha256').update(u.id).digest('hex')!==ownerDigest)return fail(403)
     const date=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Sao_Paulo'}).format(new Date())
+    if(req.query?.view==='contas'){
+      const [start,,end]=bounds(date)
+      const bills=await read('/rest/v1/everest_titulos_fornecedor?select=id,nr_titulo,ds_parcela,everest_cd_empresa,everest_cd_fornecedor,vl_saldo,vl_titulo,dt_vencimento,ds_situacao,atualizado_em&everest_cd_empresa=in.(1,3,5,10)&everest_cd_fornecedor=in.('+Object.keys(utilities).join(',')+')&dt_vencimento=gte.'+start+'&dt_vencimento=lt.'+end+'&order=id&limit=1000')
+      if(!bills.ok)return fail(502)
+      const data=await bills.json()
+      const exact=bills.headers.get('content-range')?.split('/')[1]
+      if(!Array.isArray(data)||!data.length||Number(exact)!==data.length)return fail(502)
+      return res.status(200).json(utilityReport(data,date))
+    }
     const signals=read('/rest/v1/rpc/brain_sinais_dia').then(x=>x.ok?x.json():null).catch(()=>null)
     const r=await read('/rest/v1/everest_titulos_fornecedor?select=id,nr_titulo,ds_parcela,everest_cd_empresa,vl_saldo,ds_forma_pagamento,dt_autorizado,atualizado_em&everest_cd_empresa=in.(1,3,5,10)&ds_situacao=eq.Ativo&dt_vencimento=eq.'+date+'&order=id&limit=1000')
     if(!r.ok)return fail(502)
