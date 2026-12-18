@@ -80,3 +80,30 @@ await check(monthlyReq,res);assert.equal(status,502)
 coverage=3
 await check(monthlyReq,res);assert.equal(status,200)
 console.log('OK • contas mensais, limites, duplicidade, cobertura, virada de ano e estornos')
+
+{
+const limited=source.replace(/const financeDigest = '[0-9a-f]+'/, "const financeDigest = '"+createHash('sha256').update('finance').digest('hex')+"'")
+const monthly=(await import('data:text/javascript;base64,'+Buffer.from(limited).toString('base64'))).default
+let uid='finance',confirmed=true,reads=0
+global.fetch=async url=>{
+ if(url.endsWith('/auth/v1/user'))return {ok:true,json:async()=>({id:uid,email_confirmed_at:confirmed?'yes':null})}
+ reads++
+ assert.match(url,/everest_cd_fornecedor=in\./)
+ const due=url.match(/dt_vencimento=gte\.([0-9-]+)/)[1]
+ return {ok:true,headers:{get:()=> '0-0/1'},json:async()=>[{...row,everest_cd_fornecedor:1391,dt_vencimento:due,ds_situacao:'Ativo'}]}
+}
+for(const view of [undefined,'sinais',['contas'],'Contas']){
+ await monthly({...req,query:{view}},res);assert.equal(status,403)
+}
+const billReq={...req,query:{view:'contas'}}
+for(const id of ['finance','synthetic']){
+ uid=id
+ await monthly(billReq,{...res,json(x){report=x}})
+ assert.equal(status,200);assert.equal(report.owner,id==='synthetic')
+}
+uid='other';await monthly(billReq,res);assert.equal(status,403)
+uid='finance';confirmed=false;await monthly(billReq,res);assert.equal(status,403)
+assert.equal(reads,2)
+console.log('OK • financeiro restrito ao mês, titular, terceiros e e-mail sem confirmação')
+
+}
