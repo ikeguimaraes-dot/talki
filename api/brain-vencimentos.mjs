@@ -53,9 +53,15 @@ function bounds(date){
   const first=offset=>new Date(Date.UTC(y,m-1+offset,1)).toISOString().slice(0,10)
   return [first(-3),first(0),first(1)]
 }
-export function utilityReport(rows,date){
+export function utilityReport(rows,date,bank=null){
   const [start,month,end]=bounds(date)
   const seen=new Set()
+  const index=new Map()
+  let checked=bank?.date===date && Array.isArray(bank.rows)
+  if(checked)for(const item of bank.rows){
+    if(!item?.id||index.has(item.id)||!['possible','review','none'].includes(item.signal)){checked=false;break}
+    index.set(item.id,item)
+  }
   const houses=units.map(id=>({id,items:[],history:new Map(),excluded:0,last:null}))
   for(const r of rows){
     const h=houses.find(x=>x.id===r.everest_cd_empresa)
@@ -75,10 +81,18 @@ export function utilityReport(rows,date){
       continue
     }
     const active=r.ds_situacao==='Ativo'
-    h.items.push({provider,category,title:String(r.nr_titulo??'—'),part:String(r.ds_parcela??'—'),due,active,
+    const match=index.get(r.id)
+    if(active&&checked){
+      try{if(!match||match.house!==h.id||match.due!==due||cents(match.balance)!==cents(r.vl_saldo))checked=false}
+      catch{checked=false}
+      index.delete(r.id)
+    }
+    h.items.push({signal:active?match?.signal??'unknown':null,provider,category,title:String(r.nr_titulo??'—'),part:String(r.ds_parcela??'—'),due,active,
       balance:cents(r.vl_saldo),amount:cents(r.vl_titulo),late:active&&due<date})
   }
-  return {date,at:new Date().toISOString(),houses:houses.map(({history,items,...h})=>({
+  checked=checked&&index.size===0
+  if(!checked)for(const h of houses)for(const item of h.items)if(item.active)item.signal='unknown'
+  return {bank:checked?'checked':'unavailable',date,at:new Date().toISOString(),houses:houses.map(({history,items,...h})=>({
     ...h,items:items.sort((a,b)=>Number(b.active)-Number(a.active)||a.due.localeCompare(b.due)),
     missing:['Água','Energia','Gás','Telecom'].filter(c=>!items.some(i=>i.category===c)),
     absent:[...history].filter(([p,months])=>months.size>=2&&!items.some(i=>i.provider===p)).map(([p])=>p)
@@ -112,7 +126,12 @@ export default async function handler(req,res){
       const data=await bills.json()
       const exact=bills.headers.get('content-range')?.split('/')[1]
       if(!Array.isArray(data)||!data.length||Number(exact)!==data.length)return fail(502)
-      return res.status(200).json({...utilityReport(data,date),owner})
+      let bank=null
+      try{
+        const r=await read('/rest/v1/rpc/brain_contas_sinais')
+        if(r.ok)bank=await r.json()
+      }catch{ /* A falha bancária não oculta o espelho do ERP. */ }
+      return res.status(200).json({...utilityReport(data,date,bank),owner})
     }
     const signals=read('/rest/v1/rpc/brain_sinais_dia').then(x=>x.ok?x.json():null).catch(()=>null)
     const r=await read('/rest/v1/everest_titulos_fornecedor?select=id,nr_titulo,ds_parcela,everest_cd_empresa,vl_saldo,ds_forma_pagamento,dt_autorizado,atualizado_em&everest_cd_empresa=in.(1,3,5,10)&ds_situacao=eq.Ativo&dt_vencimento=eq.'+date+'&order=id&limit=1000')
