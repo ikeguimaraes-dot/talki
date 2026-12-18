@@ -95,6 +95,70 @@ function ProCheck(){
   </section>
 }
 
+type Bill={provider:string;category:string;title:string;part:string;due:string;active:boolean;balance:number;amount:number;late:boolean}
+type Bills={date:string;at:string;houses:{id:number;items:Bill[];last:number|null;excluded:number;missing:string[];absent:string[]}[]}
+function UtilityPanel(){
+  const [data,setData]=useState<Bills|null>(null)
+  const [loading,setLoading]=useState(false)
+  const [error,setError]=useState('')
+  const [unit,setUnit]=useState(0)
+  const [filter,setFilter]=useState('all')
+  async function refresh(){
+    if(loading)return
+    setLoading(true);setError('');setData(null)
+    try{
+      const {data:{session}}=await supabase.auth.getSession()
+      if(!session)throw Error()
+      const r=await fetch('/api/brain-vencimentos?view=contas',{cache:'no-store',redirect:'error',headers:{Authorization:'Bearer '+session.access_token},signal:AbortSignal.timeout(18000)})
+      if(r.status===403){setError('Consulta restrita ao titular.');return}
+      if(!r.ok)throw Error()
+      const result:Bills=await r.json()
+      if(result.houses?.length!==4)throw Error()
+      setData(result)
+    }catch{setError('Consulta indisponível. Não foi possível verificar as quatro casas.')}
+    finally{setLoading(false)}
+  }
+  const selected=data?.houses.filter(h=>!unit||unit===h.id)??[]
+  const items=selected.flatMap(h=>h.items)
+  const late=items.filter(i=>i.late)
+  return <section className="mb-3 rounded-xl border border-violet-400/40 bg-violet-400/5 p-4 text-sm space-y-3">
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <div><strong className="text-base">Contas básicas</strong><p>Água · Energia · Gás · Telecom</p></div>
+      <button type="button" disabled={loading} onClick={()=>void refresh()} className="rounded-lg bg-violet-600 px-4 py-2 text-white font-semibold cursor-pointer">{loading?'Consultando…':data?'Atualizar contas':'Conferir contas do mês'}</button>
+    </div>
+    <div role="status">{error}</div>
+    {data&&<>
+      <div className="flex flex-wrap gap-2">
+        <select aria-label="Restaurante" className="border rounded-lg p-2 bg-background" value={unit} onChange={e=>setUnit(Number(e.target.value))}>
+          <option value={0}>Quatro casas</option>{data.houses.map(h=><option key={h.id} value={h.id}>{houses[h.id]}</option>)}
+        </select>
+        <select aria-label="Situação" className="border rounded-lg p-2 bg-background" value={filter} onChange={e=>setFilter(e.target.value)}>
+          <option value="all">Todos os títulos</option><option value="late">Ativos com data passada</option><option value="today">Ativos de hoje</option><option value="paid">Liquidados</option>
+        </select>
+      </div>
+      <p>Vencimentos de {data.date.slice(0,7).split('-').reverse().join('/')} · Consulta às {clock(data.at)} · Brasília</p>
+      <div className="rounded-lg border border-amber-500/50 p-3"><strong>{late.length} ativos com data passada · {money(late.reduce((s,i)=>s+i.balance,0))}</strong>
+        <p>Resumo do mês · {items.filter(i=>i.active).length} ativos · {items.filter(i=>!i.active).length} liquidados · {selected.reduce((s,h)=>s+h.excluded,0)} em outras situações fora da soma</p>
+        <p>Confira o extrato antes de pagar. Este painel consulta o espelho do Everest, sem confirmação bancária.</p>
+      </div>
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">{selected.map(h=>{
+        const visible=h.items.filter(i=>filter==='all'||(filter==='late'?i.late:filter==='today'?i.active&&i.due===data.date:!i.active))
+        return <div key={h.id} className="rounded-xl border p-3 space-y-2">
+          <strong>{houses[h.id]} · {visible.length} no filtro</strong>
+          {!!h.absent.length&&<p className="font-semibold">Recorrência sem título no mês · {h.absent.join(', ')}</p>}
+          {!!h.missing.length&&<p>Verificar cobertura mensal · {h.missing.join(', ')}</p>}
+          {visible.map((i,n)=><div key={n} className="border-t pt-2">
+            <div className="flex flex-wrap justify-between gap-1"><strong>{i.provider} · {i.due.slice(5).split('-').reverse().join('/')}</strong><span>{money(i.active?i.balance:i.amount)}</span></div>
+            <p>{i.title} · {i.part} · {i.late?'Revisar baixa':i.active?'Ativo':'Liquidado no ERP'}</p>
+          </div>)}
+          <small>Registro mais recente · {h.last?clock(h.last):'sem dados'}</small>
+        </div>
+      })}</div>
+      <small>Escopo · Sabesp, Enel, Comgás, Supergasbras, Vivo e Claro. Recorrência em pelo menos 2 dos 3 meses anteriores. A cobertura por contrato depende das faturas.</small>
+    </>}
+  </section>
+}
+
 function Vencimentos(){
   const [busy,setBusy]=useState(false)
   const [report,setReport]=useState<Report|null>(null)
@@ -220,6 +284,6 @@ export default function BrainPage() {
     }
   }, [user.id, navigate])
 
-  return <><ProCheck key={"pro-"+user.id} /><Vencimentos key={user.id} /><iframe key={user.id} ref={frame} sandbox="allow-scripts" title="Brain Center Control"
+  return <><UtilityPanel key={"bills-"+user.id} /><ProCheck key={"pro-"+user.id} /><Vencimentos key={user.id} /><iframe key={user.id} ref={frame} sandbox="allow-scripts" title="Brain Center Control"
     style={{ width: '100%', height: '82dvh', border: 0 }} srcDoc={template} /></>
 }
