@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+const financeDigest = '3b53917fd298aa9af8b8734392cdfc7038b6163eaa4fbeaff717edc7d2471868'
 const units = [1,3,5,10]
 const ownerDigest = '5d248e9d778b78dd39ae513f72ca11346a2b31e480ba7fbb57e64f53a6cc0a54'
 function cents(value) {
@@ -98,16 +99,20 @@ export default async function handler(req,res){
     const user=await read('/auth/v1/user')
     if(!user.ok)return fail(401)
     const u=await user.json()
-    if(!u.id||!u.email_confirmed_at||createHash('sha256').update(u.id).digest('hex')!==ownerDigest)return fail(403)
+    if(!u.id||!u.email_confirmed_at)return fail(403)
+    const digest=createHash('sha256').update(u.id).digest('hex')
+    const owner=digest===ownerDigest
+    const billsOnly=req.query?.view==='contas'
+    if(!owner&&!(billsOnly&&digest===financeDigest))return fail(403)
     const date=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Sao_Paulo'}).format(new Date())
-    if(req.query?.view==='contas'){
+    if(billsOnly){
       const [start,,end]=bounds(date)
       const bills=await read('/rest/v1/everest_titulos_fornecedor?select=id,nr_titulo,ds_parcela,everest_cd_empresa,everest_cd_fornecedor,vl_saldo,vl_titulo,dt_vencimento,ds_situacao,atualizado_em&everest_cd_empresa=in.(1,3,5,10)&everest_cd_fornecedor=in.('+Object.keys(utilities).join(',')+')&dt_vencimento=gte.'+start+'&dt_vencimento=lt.'+end+'&order=id&limit=1000')
       if(!bills.ok)return fail(502)
       const data=await bills.json()
       const exact=bills.headers.get('content-range')?.split('/')[1]
       if(!Array.isArray(data)||!data.length||Number(exact)!==data.length)return fail(502)
-      return res.status(200).json(utilityReport(data,date))
+      return res.status(200).json({...utilityReport(data,date),owner})
     }
     const signals=read('/rest/v1/rpc/brain_sinais_dia').then(x=>x.ok?x.json():null).catch(()=>null)
     const r=await read('/rest/v1/everest_titulos_fornecedor?select=id,nr_titulo,ds_parcela,everest_cd_empresa,vl_saldo,ds_forma_pagamento,dt_autorizado,atualizado_em&everest_cd_empresa=in.(1,3,5,10)&ds_situacao=eq.Ativo&dt_vencimento=eq.'+date+'&order=id&limit=1000')
