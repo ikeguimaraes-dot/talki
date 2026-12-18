@@ -59,7 +59,7 @@ function ProCheck(){
       if(response.status===403){setError('Consulta restrita à conta autorizada.');setData(null);return}
       if(!response.ok)throw Error()
       const result:ProReport=await response.json()
-      if(!['waiting','done','expired','idle'].includes(result.state)||(result.state==='done'&&!result.items?.length))throw Error()
+      if(!['waiting','done','expired','idle'].includes(result.state)||(result.state==='done'&&!Array.isArray(result.items)))throw Error()
       if(seq===version.current){setData(result);setError('')}
     }catch{if(seq===version.current)setError('Falha ao consultar o Alter. Atualize o status antes de repetir.')}
     finally{if(seq===version.current){pending.current=false;setBusy(false)}}
@@ -96,7 +96,7 @@ function ProCheck(){
 }
 
 type Bill={provider:string;category:string;title:string;part:string;due:string;active:boolean;balance:number;amount:number;late:boolean}
-type Bills={date:string;at:string;houses:{id:number;items:Bill[];last:number|null;excluded:number;missing:string[];absent:string[]}[]}
+type Bills={owner:boolean;date:string;at:string;houses:{id:number;items:Bill[];last:number|null;excluded:number;missing:string[];absent:string[]}[]}
 function UtilityPanel(){
   const [data,setData]=useState<Bills|null>(null)
   const [loading,setLoading]=useState(false)
@@ -118,16 +118,27 @@ function UtilityPanel(){
     }catch{setError('Consulta indisponível. Não foi possível verificar as quatro casas.')}
     finally{setLoading(false)}
   }
+  useEffect(()=>{
+    const timer=window.setTimeout(()=>void refresh(),0)
+    return ()=>window.clearTimeout(timer)
+  },[])
   const selected=data?.houses.filter(h=>!unit||unit===h.id)??[]
   const items=selected.flatMap(h=>h.items)
   const late=items.filter(i=>i.late)
-  return <section className="mb-3 rounded-xl border border-violet-400/40 bg-violet-400/5 p-4 text-sm space-y-3">
+  return <><section className="mb-3 rounded-xl border border-violet-400/40 bg-violet-400/5 p-4 text-sm space-y-3">
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div><strong className="text-base">Contas básicas</strong><p>Água · Energia · Gás · Telecom</p></div>
       <button type="button" disabled={loading} onClick={()=>void refresh()} className="rounded-lg bg-violet-600 px-4 py-2 text-white font-semibold cursor-pointer">{loading?'Consultando…':data?'Atualizar contas':'Conferir contas do mês'}</button>
     </div>
     <div role="status">{error}</div>
     {data&&<>
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+        {([['late','Revisar baixa',late.length],['today','Vencem hoje',items.filter(i=>i.active&&i.due===data.date).length],['paid','Liquidados',items.filter(i=>!i.active).length],['all','Total do mês',items.length]] as const).map(([key,label,n])=>
+          <button type="button" key={key} aria-pressed={filter===key} onClick={()=>setFilter(key)} className={'text-left border rounded-xl p-3 cursor-pointer '+(filter===key?'bg-violet-500/15 border-violet-400':'')}>
+            <strong className="block text-xl">{n}</strong>{label}
+          </button>)}
+      </div>
+      {data.owner&&<a href="#brain-pro" className="inline-block underline">Conferir vencimentos de hoje com o Pro ↓</a>}
       <div className="flex flex-wrap gap-2">
         <select aria-label="Restaurante" className="border rounded-lg p-2 bg-background" value={unit} onChange={e=>setUnit(Number(e.target.value))}>
           <option value={0}>Quatro casas</option>{data.houses.map(h=><option key={h.id} value={h.id}>{houses[h.id]}</option>)}
@@ -147,6 +158,7 @@ function UtilityPanel(){
           <strong>{houses[h.id]} · {visible.length} no filtro</strong>
           {!!h.absent.length&&<p className="font-semibold">Recorrência sem título no mês · {h.absent.join(', ')}</p>}
           {!!h.missing.length&&<p>Verificar cobertura mensal · {h.missing.join(', ')}</p>}
+          {!visible.length&&<p>Nenhum título neste filtro.</p>}
           {visible.map((i,n)=><div key={n} className="border-t pt-2">
             <div className="flex flex-wrap justify-between gap-1"><strong>{i.provider} · {i.due.slice(5).split('-').reverse().join('/')}</strong><span>{money(i.active?i.balance:i.amount)}</span></div>
             <p>{i.title} · {i.part} · {i.late?'Revisar baixa':i.active?'Ativo':'Liquidado no ERP'}</p>
@@ -157,6 +169,7 @@ function UtilityPanel(){
       <small>Escopo · Sabesp, Enel, Comgás, Supergasbras, Vivo e Claro. Recorrência em pelo menos 2 dos 3 meses anteriores. A cobertura por contrato depende das faturas.</small>
     </>}
   </section>
+  {data?.owner&&<div id="brain-pro" className="scroll-mt-24"><ProCheck /><Vencimentos /></div>}</>
 }
 
 function Vencimentos(){
@@ -284,6 +297,6 @@ export default function BrainPage() {
     }
   }, [user.id, navigate])
 
-  return <><UtilityPanel key={"bills-"+user.id} /><ProCheck key={"pro-"+user.id} /><Vencimentos key={user.id} /><iframe key={user.id} ref={frame} sandbox="allow-scripts" title="Brain Center Control"
+  return <><UtilityPanel key={"bills-"+user.id} /><iframe key={user.id} ref={frame} sandbox="allow-scripts" title="Brain Center Control"
     style={{ width: '100%', height: '82dvh', border: 0 }} srcDoc={template} /></>
 }
