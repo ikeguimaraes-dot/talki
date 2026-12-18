@@ -90,41 +90,50 @@ function ProCheck(){
       <p>{flags[a.flag]??'Conferência manual necessária.'}</p>
       <p>TecnoSpeed · {date(a.paid_day)} — Lançamento no Everest · {date(a.posted)}</p>
     </div>)}
+    {data?.seen&&Date.now()-Date.parse(data.seen)>600000&&<p role="alert">Sem contato recente com o assistente. O estado do computador é desconhecido.</p>}
     <p className="text-xs">Último contato do assistente · {data?.seen?clock(data.seen):'sem confirmação'} · Brasília</p>
     <p>O Pro confere a cópia da Orkestri. Sem vínculo, a situação continua desconhecida. Nenhum pagamento ou baixa é executado.</p>
   </section>
 }
 
-type Bill={provider:string;category:string;title:string;part:string;due:string;active:boolean;balance:number;amount:number;late:boolean}
-type Bills={owner:boolean;date:string;at:string;houses:{id:number;items:Bill[];last:number|null;excluded:number;missing:string[];absent:string[]}[]}
+type Bill={signal:Signal|null;provider:string;category:string;title:string;part:string;due:string;active:boolean;balance:number;amount:number;late:boolean}
+type Bills={bank:"checked"|"unavailable";owner:boolean;date:string;at:string;houses:{id:number;items:Bill[];last:number|null;excluded:number;missing:string[];absent:string[]}[]}
 function UtilityPanel(){
   const [data,setData]=useState<Bills|null>(null)
   const [loading,setLoading]=useState(false)
   const [error,setError]=useState('')
   const [unit,setUnit]=useState(0)
   const [filter,setFilter]=useState('all')
+  const running=useRef(false)
   async function refresh(){
-    if(loading)return
-    setLoading(true);setError('');setData(null)
+    if(running.current)return
+    running.current=true
+    setLoading(true);setError('')
     try{
       const {data:{session}}=await supabase.auth.getSession()
       if(!session)throw Error()
       const r=await fetch('/api/brain-vencimentos?view=contas',{cache:'no-store',redirect:'error',headers:{Authorization:'Bearer '+session.access_token},signal:AbortSignal.timeout(18000)})
-      if(r.status===403){setError('Consulta restrita ao titular.');return}
+      if(r.status===403){setData(null);setError('Consulta restrita às contas autorizadas.');return}
       if(!r.ok)throw Error()
       const result:Bills=await r.json()
       if(result.houses?.length!==4)throw Error()
       setData(result)
-    }catch{setError('Consulta indisponível. Não foi possível verificar as quatro casas.')}
-    finally{setLoading(false)}
+    }catch{setData(null);setError('Consulta indisponível. Não foi possível verificar as quatro casas.')}
+    finally{running.current=false;setLoading(false)}
   }
   useEffect(()=>{
     const timer=window.setTimeout(()=>void refresh(),0)
-    return ()=>window.clearTimeout(timer)
+    const update=()=>{if(!document.hidden)void refresh()}
+    const poll=window.setInterval(update,300000)
+    document.addEventListener('visibilitychange',update)
+    return ()=>{window.clearTimeout(timer);window.clearInterval(poll);document.removeEventListener('visibilitychange',update)}
   },[])
   const selected=data?.houses.filter(h=>!unit||unit===h.id)??[]
   const items=selected.flatMap(h=>h.items)
   const late=items.filter(i=>i.late)
+  const flagged=(i:Bill)=>i.signal==='possible'||i.signal==='review'
+  const alerts=items.filter(flagged)
+  const review=items.filter(i=>i.active&&!flagged(i)&&data&&i.due<=data.date)
   return <><section className="mb-3 rounded-xl border border-violet-400/40 bg-violet-400/5 p-4 text-sm space-y-3">
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div><strong className="text-base">Contas básicas</strong><p>Água · Energia · Gás · Telecom</p></div>
@@ -132,6 +141,21 @@ function UtilityPanel(){
     </div>
     <div role="status">{error}</div>
     {data&&<>
+      <div className="space-y-2" aria-live="polite">
+        <strong className="text-base">Fila da controladoria</strong>
+        <p>Espelho do Everest · {clock(data.at)} · Atualização a cada 5 min com a tela aberta</p>
+        {data.bank!=='checked'&&<p role="alert" className="border border-amber-500 rounded-lg p-3">Sem conferência bancária completa. Confira o extrato antes de qualquer reenvio.</p>}
+        <div className="grid gap-2 sm:grid-cols-2">
+          <button type="button" disabled={data.bank!=='checked'} onClick={()=>setFilter('alerts')} aria-pressed={filter==='alerts'} className="rounded-xl border border-amber-500/60 bg-amber-500/10 p-3 text-left cursor-pointer">
+            <strong>Evitar duplicidade · {data.bank==='checked'?alerts.length:'indisponível'}</strong>
+            <p>{data.bank==='checked'?money(alerts.reduce((s,i)=>s+i.balance,0))+' · Revisar vínculos':'Consulta pendente'}</p>
+          </button>
+          <button type="button" onClick={()=>setFilter('review')} aria-pressed={filter==='review'} className="rounded-xl border border-violet-400/60 bg-violet-500/10 p-3 text-left cursor-pointer">
+            <strong>Conferir até hoje · {review.length}</strong><p>{money(review.reduce((s,i)=>s+i.balance,0))} · Sem quitação verificada</p>
+          </button>
+        </div>
+        <p>Os grupos acima usam os mesmos títulos do resumo abaixo. Não some os dois quadros.</p>
+      </div>
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
         {([['late','Revisar baixa',late.length],['today','Vencem hoje',items.filter(i=>i.active&&i.due===data.date).length],['paid','Liquidados',items.filter(i=>!i.active).length],['all','Total do mês',items.length]] as const).map(([key,label,n])=>
           <button type="button" key={key} aria-pressed={filter===key} onClick={()=>setFilter(key)} className={'text-left border rounded-xl p-3 cursor-pointer '+(filter===key?'bg-violet-500/15 border-violet-400':'')}>
@@ -144,16 +168,16 @@ function UtilityPanel(){
           <option value={0}>Quatro casas</option>{data.houses.map(h=><option key={h.id} value={h.id}>{houses[h.id]}</option>)}
         </select>
         <select aria-label="Situação" className="border rounded-lg p-2 bg-background" value={filter} onChange={e=>setFilter(e.target.value)}>
-          <option value="all">Todos os títulos</option><option value="late">Ativos com data passada</option><option value="today">Ativos de hoje</option><option value="paid">Liquidados</option>
+          <option value="alerts">Evitar duplicidade</option><option value="review">Conferir até hoje</option><option value="all">Todos os títulos</option><option value="late">Ativos com data passada</option><option value="today">Ativos de hoje</option><option value="paid">Liquidados</option>
         </select>
       </div>
       <p>Vencimentos de {data.date.slice(0,7).split('-').reverse().join('/')} · Consulta às {clock(data.at)} · Brasília</p>
       <div className="rounded-lg border border-amber-500/50 p-3"><strong>{late.length} ativos com data passada · {money(late.reduce((s,i)=>s+i.balance,0))}</strong>
         <p>Resumo do mês · {items.filter(i=>i.active).length} ativos · {items.filter(i=>!i.active).length} liquidados · {selected.reduce((s,h)=>s+h.excluded,0)} em outras situações fora da soma</p>
-        <p>Confira o extrato antes de pagar. Este painel consulta o espelho do Everest, sem confirmação bancária.</p>
+        <p>Confira o extrato antes de pagar. Um vínculo é um indício. Sem vínculo, a situação do pagamento permanece desconhecida.</p>
       </div>
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">{selected.map(h=>{
-        const visible=h.items.filter(i=>filter==='all'||(filter==='late'?i.late:filter==='today'?i.active&&i.due===data.date:!i.active))
+        const visible=h.items.filter(i=>filter==='alerts'?flagged(i):filter==='review'?review.includes(i):filter==='all'||(filter==='late'?i.late:filter==='today'?i.active&&i.due===data.date:!i.active)).sort((a,b)=>Number(flagged(b))-Number(flagged(a)))
         return <div key={h.id} className="rounded-xl border p-3 space-y-2">
           <strong>{houses[h.id]} · {visible.length} no filtro</strong>
           {!!h.absent.length&&<p className="font-semibold">Recorrência sem título no mês · {h.absent.join(', ')}</p>}
@@ -161,6 +185,7 @@ function UtilityPanel(){
           {!visible.length&&<p>Nenhum título neste filtro.</p>}
           {visible.map((i,n)=><div key={n} className="border-t pt-2">
             <div className="flex flex-wrap justify-between gap-1"><strong>{i.provider} · {i.due.slice(5).split('-').reverse().join('/')}</strong><span>{money(i.active?i.balance:i.amount)}</span></div>
+            {i.active&&<p className={flagged(i)?'font-semibold text-amber-600 dark:text-amber-300':''}>{signalLabel[i.signal??'unknown']}{flagged(i)?' · Não reenviar sem conferir no banco e no Everest.':''}</p>}
             <p>{i.title} · {i.part} · {i.late?'Revisar baixa':i.active?'Ativo':'Liquidado no ERP'}</p>
           </div>)}
           <small>Registro mais recente · {h.last?clock(h.last):'sem dados'}</small>
