@@ -54,3 +54,29 @@ assert.equal(report.bank,'unavailable')
 assert.equal(review([row],null,day).bank,'unavailable')
 assert.equal(JSON.stringify(review([{...row,fornecedor_nome:'PRIVATE'}],null,day)).includes('PRIVATE'),false)
 console.log('OK • sinais, vínculos múltiplos, acesso indisponível, divergência de casa, saldo, data e cobertura')
+
+import {utilityReport} from '../../api/brain-vencimentos.mjs'
+const bill={id:'a',everest_cd_empresa:1,everest_cd_fornecedor:1338,vl_saldo:'18.20',vl_titulo:'18.20',dt_vencimento:'2026-12-01',ds_situacao:'Ativo'}
+const list=[bill,{...bill,id:'b',ds_situacao:'Estornado'},{...bill,id:'c',ds_situacao:'Liquidado',vl_saldo:0}]
+const monthly=utilityReport(list,'2026-12-18').houses
+assert.equal(monthly[0].items.length,2)
+assert.equal(monthly[0].excluded,1)
+assert.equal(monthly[0].items.filter(i=>i.late).length,1)
+assert.equal(monthly[0].items[0].balance,1820)
+assert.equal(monthly[1].missing.length,4)
+assert.deepEqual(utilityReport([bill,{...bill,id:'d',dt_vencimento:'2026-11-01'}],'2027-01-02').houses[0].absent,['Claro'])
+assert.throws(()=>utilityReport([bill,bill],'2026-12-18'))
+assert.throws(()=>utilityReport([{...bill,everest_cd_empresa:9}],'2026-12-18'))
+let coverage=4
+global.fetch=async url=>{
+ if(url.endsWith('/auth/v1/user'))return {ok:true,json:async()=>({id:'synthetic',email_confirmed_at:'yes'})}
+ assert.match(url,/everest_cd_fornecedor=in/)
+ const current=url.match(/dt_vencimento=lt\.(\d{4}-\d\d-01)/)[1]
+ const stamp=new Date(Date.parse(current)-86400000).toISOString().slice(0,10)
+ return {ok:true,headers:{get:()=> '0-2/'+coverage},json:async()=>list.map(x=>({...x,dt_vencimento:stamp}))}
+}
+const monthlyReq={...req,query:{view:'contas'}}
+await check(monthlyReq,res);assert.equal(status,502)
+coverage=3
+await check(monthlyReq,res);assert.equal(status,200)
+console.log('OK • contas mensais, limites, duplicidade, cobertura, virada de ano e estornos')
