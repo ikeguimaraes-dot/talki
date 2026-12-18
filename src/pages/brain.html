@@ -16,10 +16,12 @@ button.primary{background:#69e2cf;color:#051325;font-weight:650}
 <main><section id="queue">
 <div class="row"><h2>Fila de decisões</h2><button id="clear">Limpar filtros</button></div>
 <p id="about"></p>
+<select id="scope" aria-label="Escopo" hidden><option>Projetos acessíveis</option><option>Minhas tarefas</option></select>
+<button id="unknown" hidden>Sem área</button>
 <div id="filters">
 <select id="house" aria-label="Casa"></select>
 <select id="kind" aria-label="Tipo"><option>Todos os tipos</option><option>Rotina</option><option>Demanda</option></select>
-<select id="stage" aria-label="Situação"><option>Em aberto</option><option>Atrasadas</option><option>Hoje</option><option>Concluídas</option></select>
+<select id="stage" aria-label="Situação"><option>Em aberto</option><option>Atrasadas</option><option>Hoje</option><option>Concluídas</option><option>Urgentes</option></select>
 <input id="search" aria-label="Pesquisar" placeholder="Buscar na fila">
 </div>
 <strong id="count" aria-live="polite"></strong><div id="list"></div>
@@ -42,7 +44,7 @@ const today=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Sao_Paulo'}).
 function stat(k,v){document.querySelectorAll('[data-stat="'+k+'"]').forEach(t=>t.textContent=v)}
 function fill(id,arr){for(const x of arr)$(id).add(new Option(x,x))}
 fill('house',['Todas as casas',...houses]);fill('unit',houses);fill('area',names)
-let rows=[],active=-1,ready=false
+let rows=[],active=-1,ready=false,scopeChosen=false
 const storage='brain-local-1'
 function tag(t){
  const tags=Array.from((t.title+' '+t.project).matchAll(/\[([^\]]+)\]/g),x=>clean(x[1].trim()))
@@ -50,23 +52,24 @@ function tag(t){
  return {...t,house:units.length===1?units[0]:houses[4],areas:names.filter(x=>tags.includes(clean(x))),kind:tags.includes('rotina')?'Rotina':'Demanda'}
 }
 function render(){
- const date=today(),open=rows.filter(t=>!t.done),late=t=>!!t.due&&t.due<date&&!t.done
+ const date=today(),scoped=rows.filter(t=>local||!$("scope").selectedIndex||t.mine),open=scoped.filter(t=>!t.done),late=t=>!!t.due&&t.due<date&&!t.done
  const overdue=open.filter(late).length
  stat('date',date.split('-').reverse().join('/')+'   •   SÃO PAULO')
+ $('unknown').textContent='Sem área · '+open.filter(t=>!t.areas.length).length
  stat('opened',ready?open.length+' itens':'—');stat('late',ready?overdue+' itens':'—')
  stat('decision',ready?(overdue?overdue+' em atraso':open.length+' em aberto'):'Sem leitura confirmada')
  stat('source',local?'MODO LOCAL':'TALKI • LEITURA')
- stat('foot',local?'Exercício local • Sem envio bancário':'Suas tarefas • Alter e bancos desconectados')
- $('about').textContent=active<0?'Todas as áreas. Os totais do mapa mostram toda a fila.':names[active]+' · '+(active>=6?'Função proposta, sem execução automática. ':'')+roles[active]
+ stat('foot',local?'Exercício local • Sem envio bancário':'Alter e bancos desconectados • Consulta Talki')
+ $('about').textContent=active===-2?'Itens sem etiqueta de área':active<0?'Todas as áreas. Os totais do mapa mostram toda a fila.':names[active]+' · '+(active>=6?'Função proposta, sem execução automática. ':'')+roles[active]
  document.querySelectorAll('.node').forEach(g=>g.setAttribute('aria-pressed',+g.dataset.card===active))
  const stage=$('stage').selectedIndex
- const filtered=rows.filter(t=>(active<0||t.areas.includes(names[active]))&&(!$('house').selectedIndex||t.house===$('house').value)&&(!$('kind').selectedIndex||t.kind===$('kind').value)&&(stage===3?t.done:!t.done&&(!stage||(stage===1?late(t):t.due===date)))&&clean([t.project,t.title,...t.areas].join(' ')).includes(clean($('search').value))).sort((a,b)=>(a.due||'9999').localeCompare(b.due||'9999'))
- $('count').textContent=ready?(filtered.length?filtered.length+' na seleção':'Nenhuma tarefa nesta seleção'):'Leitura indisponível'
+ const filtered=scoped.filter(t=>(active===-2?!t.areas.length:active<0||t.areas.includes(names[active]))&&(!$('house').selectedIndex||t.house===$('house').value)&&(!$('kind').selectedIndex||t.kind===$('kind').value)&&(stage===3?t.done:!t.done&&(!stage||(stage===1?late(t):stage===4?t.urgent:t.due===date)))&&clean([t.project,t.title,...t.areas].join(' ')).includes(clean($('search').value))).sort((a,b)=>(a.due||'9999').localeCompare(b.due||'9999'))
+ $('count').textContent=ready?(filtered.length?filtered.length+' na seleção':(active>=0&&open.some(t=>!t.areas.length)?'Nenhuma tarefa marcada aqui. Consulte Sem área.':'Nenhuma tarefa nesta seleção')):'Leitura indisponível'
  $('list').replaceChildren()
  for(const t of filtered){
   const item=document.createElement('div'),box=document.createElement('div'),title=document.createElement('b'),meta=document.createElement('div'),btn=document.createElement('button')
   title.textContent=t.title
-  meta.textContent=[t.house,t.kind,t.areas.join(', ')||'Sem área',t.project,late(t)?'Em atraso':'',t.due?.split('-').reverse().join('/')||'Sem prazo'].filter(Boolean).join(' · ')
+  meta.textContent=[t.urgent?'Urgente':'',t.house,t.kind,t.areas.join(', ')||'Sem área',t.project,late(t)?'Em atraso':'',t.due?.split('-').reverse().join('/')||'Sem prazo'].filter(Boolean).join(' · ')
   if(late(t))meta.style.color='#ffca85'
   box.append(title,meta);btn.textContent=local?(t.done?'Reabrir':'Concluir'):'Abrir no Talki'
   btn.onclick=()=>{if(local){save(rows.map(x=>x===t?{...x,done:!x.done}:x))}else parent.postMessage({brain:'open',id:t.id},'*')}
@@ -104,12 +107,16 @@ if(local){
  save(Array.isArray(previous)?previous:names.map((x,i)=>({id:i,house:houses[i%4],areas:[x],title:['Conferir uma nota','Revisar fechamento','Conferir recebimento','Revisar encargos','Validar competência','Revisar alçadas','Identificar caixa pendente','Checar possível duplicidade','Verificar vencimento','Consultar protocolo pendente','Investigar débito ausente','Comparar PDV e caixa'][i],project:'Exemplo',kind:i%2?'Demanda':'Rotina',due:today(),done:false})))
  $('form').onsubmit=e=>{e.preventDefault();if(!$('name').value.trim())return;save([...rows,{title:$('name').value.trim(),house:$('unit').value,areas:[$('area').value],due:$('due').value,kind:$('type').value,project:'Local',done:false}]);$('name').value='';reset();go()}
 }else{
+ $('scope').hidden=false;$('unknown').hidden=false
+ $('scope').onchange=()=>{scopeChosen=true;reset()}
+ $('unknown').onclick=()=>{reset();active=-2;render()}
  $('status').textContent='Consultando o Talki…'
- $('info').textContent='Somente tarefas atribuídas a você. Para classificar, use no título ou projeto nomes entre colchetes, por exemplo [Meet & Eat] [Compras] [Rotina]. Sem [Rotina], a tarefa entra em Demandas. Itens sem área ou casa continuam na fila geral. Os cartões do Alter mostram tarefas marcadas para cada função, sem executar agentes.'
+ $('info').textContent='O escopo inicial segue a tela Hoje. Para classificar, use no título ou projeto nomes entre colchetes, por exemplo [Meet & Eat] [Compras] [Rotina]. Sem [Rotina], a tarefa entra em Demandas. Itens sem área ou casa continuam na fila geral. Os cartões do Alter mostram tarefas marcadas para cada função, sem executar agentes.'
  $('reload').onclick=()=>parent.postMessage({brain:'refresh'},'*')
  window.addEventListener('message',e=>{
  if(e.source!==parent||parent===window||e.data?.brain!=='tasks')return
  ready=Array.isArray(e.data.rows);rows=ready?e.data.rows.map(tag):[]
+ if(ready&&!scopeChosen)$('scope').selectedIndex=rows.some(t=>t.mine&&!t.done)?1:0
  $('status').textContent=ready?'Talki • consulta às '+new Date().toLocaleTimeString('pt-BR',{timeZone:'America/Sao_Paulo'})+' · Brasília':e.data.loading?'Consultando o Talki…':'Falha na leitura • tente atualizar'
  render()
  })
