@@ -25,6 +25,27 @@ export function summarize(rows) {
   }
   return out
 }
+// A missing identification never means the title is payable.
+export function review(rows,bank,date) {
+  const units=summarize(rows)
+  const available=bank?.date===date && Array.isArray(bank.rows) && bank.rows.length===rows.length
+  const links=new Map(available?bank.rows.map(x=>[x.id,x]):[])
+  const complete=available && links.size===rows.length && rows.every(r=>{
+    const x=links.get(r.id)
+    return x && x.empresa===r.everest_cd_empresa && cents(x.saldo)===cents(r.vl_saldo)
+      && Number.isSafeInteger(x.vinculos) && x.vinculos>=0 && typeof x.indicio==='boolean'
+      && (!x.indicio || x.vinculos===1)
+  })
+  return {bank:complete?'checked':'unavailable',units:units.map(u=>{
+    const items=rows.filter(r=>r.everest_cd_empresa===u.id).map(r=>{
+      const x=complete?links.get(r.id):null
+      return {title:String(r.nr_titulo??'—'),part:String(r.ds_parcela??'—'),cents:cents(r.vl_saldo),
+        signal:!x?'unknown':x.indicio?'possible':x.vinculos?'review':'none',
+        missingMethod:!r.ds_forma_pagamento?.trim(),missingDate:!r.dt_autorizado}
+    }).sort((a,b)=>Number(['none','unknown'].includes(a.signal))-Number(['none','unknown'].includes(b.signal))||b.cents-a.cents)
+    return {...u,items}
+  })}
+}
 export default async function handler(req,res){
   res.setHeader('Cache-Control','private, no-store')
   res.setHeader('Vary','Authorization')
@@ -42,11 +63,14 @@ export default async function handler(req,res){
     const u=await user.json()
     if(!u.id||!u.email_confirmed_at||createHash('sha256').update(u.id).digest('hex')!==ownerDigest)return fail(403)
     const date=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Sao_Paulo'}).format(new Date())
-    const r=await read('/rest/v1/everest_titulos_fornecedor?select=id,everest_cd_empresa,vl_saldo,ds_forma_pagamento,dt_autorizado,atualizado_em&everest_cd_empresa=in.(1,3,5,10)&ds_situacao=eq.Ativo&dt_vencimento=eq.'+date+'&order=id&limit=1000')
+    const signals=read('/rest/v1/rpc/brain_sinais_dia').then(x=>x.ok?x.json():null).catch(()=>null)
+    const r=await read('/rest/v1/everest_titulos_fornecedor?select=id,nr_titulo,ds_parcela,everest_cd_empresa,vl_saldo,ds_forma_pagamento,dt_autorizado,atualizado_em&everest_cd_empresa=in.(1,3,5,10)&ds_situacao=eq.Ativo&dt_vencimento=eq.'+date+'&order=id&limit=1000')
     if(!r.ok)return fail(502)
     const rows=await r.json()
     const count=r.headers.get('content-range')?.split('/')[1]
     if(!Array.isArray(rows)||!count||Number(count)!==rows.length)return fail(502)
-    return res.status(200).json({date,at:new Date().toISOString(),units:summarize(rows)})
+    let result
+    try{result=review(rows,await signals,date)}catch{result=review(rows,null,date)}
+    return res.status(200).json({date,at:new Date().toISOString(),...result})
   }catch{return fail(502)}
 }
