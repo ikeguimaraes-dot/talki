@@ -70,6 +70,7 @@ assert.throws(()=>utilityReport([{...bill,everest_cd_empresa:9}],'2026-12-18'))
 let coverage=4
 global.fetch=async url=>{
  if(url.endsWith('/auth/v1/user'))return {ok:true,json:async()=>({id:'synthetic',email_confirmed_at:'yes'})}
+ if(url.endsWith('/rpc/brain_contas_sinais'))return {ok:false}
  assert.match(url,/everest_cd_fornecedor=in/)
  const current=url.match(/dt_vencimento=lt\.(\d{4}-\d\d-01)/)[1]
  const stamp=new Date(Date.parse(current)-86400000).toISOString().slice(0,10)
@@ -87,6 +88,7 @@ const monthly=(await import('data:text/javascript;base64,'+Buffer.from(limited).
 let uid='finance',confirmed=true,reads=0
 global.fetch=async url=>{
  if(url.endsWith('/auth/v1/user'))return {ok:true,json:async()=>({id:uid,email_confirmed_at:confirmed?'yes':null})}
+ if(url.endsWith('/rpc/brain_contas_sinais'))return {ok:false}
  reads++
  assert.match(url,/everest_cd_fornecedor=in\./)
  const due=url.match(/dt_vencimento=gte\.([0-9-]+)/)[1]
@@ -106,4 +108,21 @@ uid='finance';confirmed=false;await monthly(billReq,res);assert.equal(status,403
 assert.equal(reads,2)
 console.log('OK • financeiro restrito ao mês, titular, terceiros e e-mail sem confirmação')
 
+}
+
+{
+ const x={id:'a',house:1,due:bill.dt_vencimento,balance:18.2,signal:'possible'}
+ const run=(rows,date=day)=>utilityReport(list,day,{date,rows})
+ for(const signal of ['possible','review','none']){
+   const result=run([{...x,signal}])
+   assert.equal(result.bank,'checked')
+   assert.equal(result.houses[0].items[0].signal,signal)
+   assert.equal(result.houses[0].items[1].signal,null)
+ }
+ for(const rows of [[],[x,x],[x,{...x,id:'z'}],[null],...[{house:3},{balance:18},{due:'2026-11-30'},{signal:'paid'}].map(m=>[{...x,...m}])]){
+   assert.equal(run(rows).bank,'unavailable')
+   assert.equal(run(rows).houses[0].items[0].signal,'unknown')
+ }
+ assert.equal(run([x],'2026-12-17').bank,'unavailable')
+ console.log('OK • indícios mensais, vínculos incompletos, escopo e falha segura')
 }
