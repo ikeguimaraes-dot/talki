@@ -8,6 +8,7 @@ export interface NavItem {
 
 export const NAV_ITEMS: NavItem[] = [
   { label: 'Hoje', href: '/', icon: CalendarDays },
+  { label: 'Brain Center Control', href: '/center-control', icon: BarChart3 },
   { label: 'Projetos', href: '/tarefas', icon: FolderKanban },
   { label: 'Agenda', href: '/agenda', icon: CalendarRange },
   { label: 'Baú', href: '/bau', icon: Archive },
