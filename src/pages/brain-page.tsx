@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useCurrentUser } from '@/hooks/use-current-user'
 import { usePageHeader } from '@/hooks/use-page-header'
@@ -14,6 +14,54 @@ type Task = {
   prazo: string | null
   status: string
   plans: { nome: string } | null
+}
+
+type UnitSummary = { id:number; count:number; cents:number; noMethod:number; noDate:number; last:number|null }
+type Report = {date:string; at:string; units:UnitSummary[]}
+const houses:Record<number,string> = {1:'Meet & Eat',3:'MDNA Cucina',5:'Match Point',10:'Frêneze'}
+const money = (cents:number) => (cents/100).toLocaleString('pt-BR',{style:'currency',currency:'BRL'})
+const clock = (date:string|number) => new Date(date).toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo'})
+
+function Vencimentos(){
+  const [busy,setBusy]=useState(false)
+  const [report,setReport]=useState<Report|null>(null)
+  const [message,setMessage]=useState('')
+  async function run(){
+    if (busy) return
+    setBusy(true)
+    setReport(null)
+    setMessage('')
+    try{
+      const {data:{session}}=await supabase.auth.getSession()
+      if(!session){setMessage('Entre novamente no Talki.');return}
+      const r=await fetch('/api/brain-vencimentos',{cache:'no-store',redirect:'error',headers:{Authorization:'Bearer '+session.access_token},signal:AbortSignal.timeout(18000)})
+      if(r.status===403){setMessage('Consulta restrita à conta autorizada.');return}
+      if(r.status===401){setMessage('Sessão expirada. Entre novamente.');return}
+      if(!r.ok)throw Error()
+      const result:Report=await r.json()
+      if(result.units?.length!==4)throw Error()
+      setReport(result)
+    }catch{setMessage('Não foi possível conferir todas as casas. Tente novamente.')}
+    finally{setBusy(false)}
+  }
+  const total=(field:'count'|'cents'|'noDate'|'noMethod')=>report?.units.reduce((n,u)=>n+u[field],0)??0
+  return <section className="rounded-xl border p-4 mb-3 space-y-3 text-sm">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <div><strong>Vencimentos de hoje · 4 casas</strong><p>Everest via Orkestri · somente leitura</p></div>
+      <button type="button" disabled={busy} onClick={run} className="rounded-lg bg-teal-300 text-slate-950 px-4 py-2 font-semibold cursor-pointer">{busy?'Consultando…':'Conferir vencimentos'}</button>
+    </div>
+    <div role="status">{message}</div>
+    {report && <div className="space-y-3">
+      <p>Consulta em {clock(report.at)} · Brasília · {total('count')} títulos ativos · {money(total('cents'))}</p>
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-2">{report.units.map(u=>
+        <div key={u.id} className="border rounded-lg p-3"><strong>{houses[u.id]}</strong>
+          <p>{u.count ? u.count+' títulos · '+money(u.cents) : 'Sem títulos retornados'}</p>
+          {u.count>0 && <p>{u.noMethod} sem forma de pagamento · {u.noDate} sem data de autorização</p>}
+          <small>{u.last?'Registro mais recente em '+clock(u.last):'Atualização não confirmada'}</small>
+        </div>)}</div>
+      <p className="text-amber-500">Conferência bancária pendente. O saldo da cópia do Everest pode incluir títulos já pagos. Nenhuma remessa ou baixa foi executada.</p>
+    </div>}
+  </section>
 }
 
 export default function BrainPage() {
@@ -85,6 +133,6 @@ export default function BrainPage() {
     }
   }, [user.id, navigate])
 
-  return <iframe key={user.id} ref={frame} sandbox="allow-scripts" title="Brain Center Control"
-    style={{ width: '100%', height: '82dvh', border: 0 }} srcDoc={template} />
+  return <><Vencimentos key={user.id} /><iframe key={user.id} ref={frame} sandbox="allow-scripts" title="Brain Center Control"
+    style={{ width: '100%', height: '82dvh', border: 0 }} srcDoc={template} /></>
 }
